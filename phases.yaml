@@ -1,0 +1,66 @@
+# 相場サイクルの設定。どの ETF をどの局面に入れるかを変えられます。
+# angle は円の上での向き（度）。右が 0、上が 90。
+# 横軸 = 金利（右ほど高い）、縦軸 = 景気（上ほど強い）。
+window_days: 20      # いまの位置を決める期間（営業日）
+trail_days: 30       # 円の中に残す過去の動き（営業日）
+scale: 0.05          # この差（5%）で円の端の近くまで動く
+
+markets:
+  jp:
+    label: 日本（TOPIX 比）
+    benchmark: {ticker: 1306.T, name: TOPIX 連動 ETF}
+    timezone: Asia/Tokyo
+    phases:
+      - key: kinyu
+        name: 金融
+        angle: 135
+        color: "#3b82f6"
+        desc: 回復期・IT・グロース・不動産
+        members: {1633.T: 不動産, 1626.T: 情報通信・サービス, 1625.T: 電機・精密, 1619.T: 建設・資材, 2516.T: グロース250}
+      - key: gyoseki
+        name: 業績
+        angle: 45
+        color: "#f97316"
+        desc: 景気敏感・素材・機械・自動車・商社
+        members: {1620.T: 素材・化学, 1623.T: 鉄鋼・非鉄, 1624.T: 機械, 1622.T: 自動車・輸送機, 1629.T: 商社・卸売, 1618.T: エネルギー資源}
+      - key: gyaku_kinyu
+        name: 逆金融
+        angle: -45
+        color: "#14b8a6"
+        desc: 金利上昇・銀行・保険・証券
+        members: {1631.T: 銀行, 1632.T: 金融（除く銀行）}
+      - key: gyaku_gyoseki
+        name: 逆業績
+        angle: -135
+        color: "#9ca3af"
+        desc: 不況期・生活必需品・医薬品・公益・内需
+        members: {1617.T: 食品, 1621.T: 医薬品, 1627.T: 電力・ガス, 1630.T: 小売, 1628.T: 運輸・物流}
+  us:
+    label: 米国（S&P500 比）
+    benchmark: {ticker: SPY, name: S&P500 連動 ETF}
+    timezone: America/New_York
+    phases:
+      - key: kinyu
+        name: 金融
+        angle: 135
+        color: "#3b82f6"
+        desc: 回復期・IT・一般消費財・不動産
+        members: {XLK: 情報技術, XLY: 一般消費財, XLRE: 不動産, XLC: 通信サービス}
+      - key: gyoseki
+        name: 業績
+        angle: 45
+        color: "#f97316"
+        desc: 景気敏感・素材・資本財・エネルギー
+        members: {XLB: 素材, XLI: 資本財, XLE: エネルギー}
+      - key: gyaku_kinyu
+        name: 逆金融
+        angle: -45
+        color: "#14b8a6"
+        desc: 金利上昇・金融
+        members: {XLF: 金融}
+      - key: gyaku_gyoseki
+        name: 逆業績
+        angle: -135
+        color: "#9ca3af"
+        desc: 不況期・生活必需品・ヘルスケア・公益
+        members: {XLP: 生活必需品, XLV: ヘルスケア, XLU: 公益}
