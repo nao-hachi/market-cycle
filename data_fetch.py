@@ -8,15 +8,19 @@ import pandas as pd
 import yfinance as yf
 
 
-def _close_table(df: pd.DataFrame, tickers: list[str]) -> pd.DataFrame:
+def _field_table(df: pd.DataFrame, field: str, tickers: list[str]) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame(columns=tickers)
-    close = df["Close"] if isinstance(df.columns, pd.MultiIndex) else df[["Close"]]
-    if not isinstance(close, pd.DataFrame):
-        close = close.to_frame()
-    if list(close.columns) == ["Close"]:
-        close.columns = tickers[:1]
-    return close.reindex(columns=tickers)
+    sub = df[field] if isinstance(df.columns, pd.MultiIndex) else df[[field]]
+    if not isinstance(sub, pd.DataFrame):
+        sub = sub.to_frame()
+    if list(sub.columns) == [field]:
+        sub.columns = tickers[:1]
+    return sub.reindex(columns=tickers)
+
+
+def _close_table(df: pd.DataFrame, tickers: list[str]) -> pd.DataFrame:
+    return _field_table(df, "Close", tickers)
 
 
 def fetch_daily(tickers: list[str], period: str = "6mo") -> pd.DataFrame:
@@ -25,6 +29,21 @@ def fetch_daily(tickers: list[str], period: str = "6mo") -> pd.DataFrame:
     close = _close_table(df, tickers)
     close.index = pd.to_datetime(close.index).tz_localize(None).normalize()
     return close.dropna(how="all")
+
+
+def fetch_daily_close_volume(
+    tickers: list[str], period: str = "3mo"
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """テーマ分析用に日足の終値と出来高をまとめて取得する。"""
+    df = yf.download(tickers, period=period, interval="1d", auto_adjust=True,
+                     progress=False, threads=True)
+    close = _field_table(df, "Close", tickers)
+    volume = _field_table(df, "Volume", tickers)
+    for tbl in (close, volume):
+        if not tbl.empty:
+            tbl.index = pd.to_datetime(tbl.index).tz_localize(None).normalize()
+    valid_idx = close.dropna(how="all").index
+    return close.loc[valid_idx], volume.reindex(valid_idx)
 
 
 def fetch_intraday_today(tickers: list[str], tz: str) -> pd.DataFrame:

@@ -138,3 +138,39 @@ def test_require_passcode_raises_when_missing(monkeypatch, tmp_path: Path):
     monkeypatch.delenv("SITE_PASSCODE", raising=False)
     with pytest.raises(RuntimeError, match="SITE_PASSCODE"):
         bs.build_site(output_path=tmp_path / "data.json", require_passcode=True)
+
+
+def test_table_members_and_signal_shift_and_moved():
+    m = CFG["markets"]["jp"]
+    phases = cc.load_phases(m)
+    bench = m["benchmark"]["ticker"]
+
+    # まず35日間 kinyu を強くし、直近5日間だけ gyoseki を強くする → 1週首位が切り替わる
+    daily = _make_closes(phases, bench, "kinyu", days=40)
+    gyoseki_cols = [t for p in phases if p.key == "gyoseki" for t in p.members]
+    for i in range(1, 6):
+        daily.iloc[-i, [daily.columns.get_loc(t) for t in gyoseki_cols]] *= 1.04 ** (6 - i)
+
+    fetched = datetime(2026, 12, 7, 16, 0, tzinfo=ZoneInfo(m["timezone"]))
+    payload = bs.build_market_payload("jp", m, daily, None, fetched, CFG)
+
+    # 各行に個別業種ETF明細が入っている
+    assert all("members" in row and len(row["members"]) > 0 for row in payload["table"])
+    gy_row = next(row for row in payload["table"] if row["key"] == "gyoseki")
+    assert all(x["today"] is not None for x in gy_row["members"])
+
+    # signal が moved または shift のどちらかで検出されている
+    assert payload["signal"] is not None
+    assert payload["signal"]["kind"] in ("moved", "shift")
+    assert len(payload["signal"]["text"]) > 0
+
+    # 1ヶ月ずっと kinyu が強く、最後の1日だけ大きく逆転しない場合でも 1週の首位が違えば shift になるケースを確認
+    daily2 = _make_closes(phases, bench, "kinyu", days=40)
+    # 最終5日間だけ gyaku_kinyu を少しだけ強める（20日合算では kinyu のままだが、1週では gyaku_kinyu が首位）
+    gk_cols = [t for p in phases if p.key == "gyaku_kinyu" for t in p.members]
+    for i in range(1, 6):
+        daily2.iloc[-i, [daily2.columns.get_loc(t) for t in gk_cols]] *= 1.007 ** (6 - i)
+    payload2 = bs.build_market_payload("jp", m, daily2, None, fetched, CFG)
+    assert payload2["current"]["key"] == "kinyu"
+    assert payload2["signal"] is not None
+    assert payload2["signal"]["kind"] == "shift"

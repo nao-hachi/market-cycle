@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import cycle_calc as cc
 import data_fetch as df_
+import theme_calc as tc
 
 ROOT = Path(__file__).resolve().parent
 SITE_DIR = ROOT / "site"
@@ -46,6 +47,68 @@ def is_market_open(market_key: str, now_local: datetime, has_intra: bool) -> boo
     return bool(has_intra)
 
 
+def _member_rel_returns(
+    daily_use: pd.DataFrame,
+    intra: pd.DataFrame | None,
+    has_intra: bool,
+    bench: str,
+    phases: list,
+) -> dict[str, list[dict]]:
+    """局面ごとの各業種 ETF の基準比（今日・1週・1ヶ月、%）を計算する。"""
+    ret5 = (daily_use / daily_use.shift(5) - 1.0).iloc[-1]
+    ret20 = (daily_use / daily_use.shift(20) - 1.0).iloc[-1]
+    if has_intra and intra is not None and not intra.empty:
+        base1 = daily_use.iloc[-1]
+        latest = intra.reindex(columns=daily_use.columns).ffill().fillna(base1).iloc[-1]
+        ret1 = latest / base1 - 1.0
+    else:
+        ret1 = (daily_use / daily_use.shift(1) - 1.0).iloc[-1]
+
+    def _diff_pct(ret_s: pd.Series, ticker: str) -> float | None:
+        if ticker not in ret_s.index or bench not in ret_s.index:
+            return None
+        v, b = ret_s.get(ticker), ret_s.get(bench)
+        if pd.isna(v) or pd.isna(b):
+            return None
+        return _clean_float((float(v) - float(b)) * 100.0, 2)
+
+    out: dict[str, list[dict]] = {}
+    for p in phases:
+        rows = []
+        for t, name in p.members.items():
+            rows.append({
+                "ticker": t,
+                "name": name,
+                "today": _diff_pct(ret1, t),
+                "week": _diff_pct(ret5, t),
+                "month": _diff_pct(ret20, t),
+            })
+        rows.sort(key=lambda r: r["today"] if r["today"] is not None else -1e9, reverse=True)
+        out[p.key] = rows
+    return out
+
+
+def _detect_signal(trail: pd.DataFrame, cur, table: pd.DataFrame, phases: list) -> dict | None:
+    """直近3営業日の移動や1週の首位交代から局面転換サインを判定する。"""
+    by_key = {p.key: p for p in phases}
+    if trail is not None and not trail.empty:
+        recent_phases = [cc.phase_of(r["x"], r["y"], phases) for _, r in trail.tail(3).iterrows()]
+        for prev_p in reversed(recent_phases):
+            if prev_p.key != cur.key:
+                return {
+                    "kind": "moved",
+                    "text": f"直近で「{prev_p.name}」→「{cur.name}」へ移動",
+                }
+    wk = table["1週"].dropna()
+    if not wk.empty and wk.idxmax() != cur.key:
+        best_wk = by_key[wk.idxmax()]
+        return {
+            "kind": "shift",
+            "text": f"転換のきざし：直近1週は「{best_wk.name}」が首位",
+        }
+    return None
+
+
 def build_market_payload(
     market_key: str,
     market_cfg: dict,
@@ -53,6 +116,8 @@ def build_market_payload(
     intra: pd.DataFrame | None,
     fetched_at: datetime,
     cfg: dict,
+    themes: list[dict] | None = None,
+    themes_as_of: str = "",
 ) -> dict:
     """1市場分の表示用データを組み立てる（計算式は cycle_calc をそのまま使用）。"""
     phases = cc.load_phases(market_cfg)
@@ -103,6 +168,8 @@ def build_market_payload(
     cur = cc.phase_of(now["x"], now["y"], phases)
     table = cc.summary_table(daily_use, today_rel, phases, bench)
     headline = cc.headline(cur, table, phases)
+    member_rels = _member_rel_returns(daily_use, intra, has_intra, bench, phases)
+    signal = _detect_signal(trail, cur, table, phases)
 
     short_label = (
         "日本" if market_key == "jp" else ("米国" if market_key == "us" else market_cfg["label"])
@@ -169,13 +236,19 @@ def build_market_payload(
                 "today": _clean_float(table.loc[p.key, "今日"], 2),
                 "week": _clean_float(table.loc[p.key, "1週"], 2),
                 "month": _clean_float(table.loc[p.key, "1ヶ月"], 2),
+                "members": member_rels[p.key],
             }
             for p in phases
         ],
+        "signal": signal,
+        "themes": themes or [],
+        "themes_as_of": themes_as_of,
     }
 
 
-def fetch_market(market_key: str, market_cfg: dict, cfg: dict) -> dict:
+def fetch_market(
+    market_key: str, market_cfg: dict, cfg: dict, themes_cfg: dict | None = None
+) -> dict:
     """yfinance からデータを取得し、1市場分のペイロードを返す。"""
     phases = cc.load_phases(market_cfg)
     bench = market_cfg["benchmark"]["ticker"]
@@ -185,8 +258,34 @@ def fetch_market(market_key: str, market_cfg: dict, cfg: dict) -> dict:
         intra = df_.fetch_intraday_today(tickers, market_cfg["timezone"])
     except Exception:
         intra = pd.DataFrame()
+
+    themes_out: list[dict] = []
+    themes_as_of = ""
+    if themes_cfg and themes_cfg.get("themes"):
+        try:
+            t_defs = themes_cfg["themes"]
+            t_tickers = sorted({str(t) for td in t_defs for t in td.get("members", {})})
+            if t_tickers:
+                t_close, t_vol = df_.fetch_daily_close_volume(t_tickers, period="3mo")
+                themes_out = tc.compute_themes(
+                    t_close, t_vol, t_defs, themes_cfg.get("currency_unit", "jpy")
+                )
+                if not t_close.empty:
+                    themes_as_of = t_close.index[-1].strftime("%Y-%m-%d")
+        except Exception:
+            themes_out = []
+
     fetched_at = datetime.now(ZoneInfo(market_cfg["timezone"]))
-    return build_market_payload(market_key, market_cfg, daily, intra, fetched_at, cfg)
+    return build_market_payload(
+        market_key,
+        market_cfg,
+        daily,
+        intra,
+        fetched_at,
+        cfg,
+        themes=themes_out,
+        themes_as_of=themes_as_of,
+    )
 
 
 def encrypt_payload(
@@ -244,9 +343,15 @@ def build_site(
     if require_passcode and not pw:
         raise RuntimeError("環境変数 SITE_PASSCODE が未設定のため暗号化できません")
     cfg = yaml.safe_load((ROOT / "phases.yaml").read_text(encoding="utf-8"))
+    themes_path = ROOT / "themes.yaml"
+    themes_all = (
+        yaml.safe_load(themes_path.read_text(encoding="utf-8")).get("markets", {})
+        if themes_path.exists()
+        else {}
+    )
     markets_out = {}
     for mkey, mcfg in cfg["markets"].items():
-        markets_out[mkey] = fetch_market(mkey, mcfg, cfg)
+        markets_out[mkey] = fetch_market(mkey, mcfg, cfg, themes_all.get(mkey))
     payload = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "window_days": int(cfg["window_days"]),
