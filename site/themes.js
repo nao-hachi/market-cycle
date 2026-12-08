@@ -36,6 +36,13 @@
     return arr;
   }
 
+  const METRIC_LABELS = {
+    chg_20d: "売買代金(20日比)",
+    chg_5d: "売買代金(5日比)",
+    chg_1d: "売買代金(前日比)",
+    amount: "今日の売買代金",
+  };
+
   function badgeClass(code) {
     if (code === "buy") return "pill open";
     if (code === "sell") return "pill sell";
@@ -97,21 +104,21 @@
       const left = el("div");
       const rankRow = el("div", "theme-rank");
       const delta = Number(item.rank_delta || 0);
-      const deltaTxt = delta > 0 ? ` ↑${delta}` : delta < 0 ? ` ↓${Math.abs(delta)}` : " →";
-      const rankSpan = el("span", "", `${idx + 1}位`);
-      const deltaSpan = el("span", delta > 0 ? "up" : delta < 0 ? "down" : "", deltaTxt);
-      rankRow.appendChild(rankSpan);
-      rankRow.appendChild(deltaSpan);
+      rankRow.appendChild(el("span", "", `${idx + 1}位（前日`));
+      const dTxt = delta > 0 ? `↑${delta}` : delta < 0 ? `↓${Math.abs(delta)}` : "→";
+      rankRow.appendChild(el("span", delta > 0 ? "up" : delta < 0 ? "down" : "", dTxt));
+      rankRow.appendChild(document.createTextNode("）"));
       left.appendChild(rankRow);
       left.appendChild(el("div", "theme-title", item.name));
       left.appendChild(el("div", "theme-sub", `${item.category}・${item.member_count}銘柄`));
       top.appendChild(left);
 
       const right = el("div", "theme-val");
+      right.appendChild(el("div", "theme-val-lbl", METRIC_LABELS[state.metric] || ""));
       const mainVal = state.metric === "amount" ? fmtAmount(item) : fmtPct(item[state.metric], 1);
       const mainCls = state.metric === "amount" ? "" : pctClass(item[state.metric]);
       right.appendChild(el("div", `theme-main-num ${mainCls}`, mainVal));
-      right.appendChild(el("div", `theme-sub-num ${pctClass(item.stock_chg_1d)}`, `株価 ${fmtPct(item.stock_chg_1d, 1)}`));
+      right.appendChild(el("div", `theme-sub-num ${pctClass(item.stock_chg_1d)}`, `株価平均 ${fmtPct(item.stock_chg_1d, 1)}`));
       top.appendChild(right);
       btn.appendChild(top);
 
@@ -121,7 +128,7 @@
         badges.appendChild(el("span", badgeClass(item.status.code), item.status.label));
       }
       if (item.top_member) {
-        badges.appendChild(el("span", "", `最大 ${item.top_member.name} ${item.top_member.share_pct ?? 0}%`));
+        badges.appendChild(el("span", "", `中心：${item.top_member.name}（${item.top_member.share_pct ?? 0}%）`));
       }
       mid.appendChild(badges);
       if (window.MarketCycleCharts) {
@@ -140,9 +147,9 @@
           const r = el("div", "member-row");
           r.appendChild(el("span", "member-name", `${mb.name}（${mb.ticker}）`));
           const nums = el("span", "member-nums");
-          const pSpan = el("span", pctClass(mb.price_chg_1d), `株${fmtPct(mb.price_chg_1d, 1)}`);
-          const tSpan = el("span", pctClass(mb.turnover_chg_20d), ` / 代金${fmtPct(mb.turnover_chg_20d, 0)}`);
-          const sSpan = el("span", "", ` / ${mb.share_pct ?? 0}%`);
+          const pSpan = el("span", pctClass(mb.price_chg_1d), `株価 ${fmtPct(mb.price_chg_1d, 1)}`);
+          const tSpan = el("span", pctClass(mb.turnover_chg_20d), ` / 代金20日比 ${fmtPct(mb.turnover_chg_20d, 0)}`);
+          const sSpan = el("span", "", ` / 割合 ${mb.share_pct ?? 0}%`);
           nums.appendChild(pSpan);
           nums.appendChild(tSpan);
           nums.appendChild(sSpan);
@@ -158,6 +165,20 @@
     sec.appendChild(wrap);
     const asOf = m.themes_as_of ? `${m.themes_as_of} 日足基準` : "日足基準";
     sec.appendChild(el("p", "note", `右の棒グラフは直近10営業日の売買代金推移（${asOf}）。タップで銘柄の内訳が見られます。`));
+
+    const help = el("details", "theme-help");
+    help.open = Boolean(state.helpOpen);
+    help.addEventListener("toggle", () => { state.helpOpen = help.open; });
+    help.appendChild(el("summary", "", "数字の見方"));
+    const ul = el("ul", "theme-help-list");
+    [
+      "前日↑1：きのうの順位からの変化（急上昇は注目が集まり始めたサイン）",
+      "売買代金(20日比)：普段（20営業日平均）と比べた増え方（+50%なら1.5倍）",
+      "中心：〇〇（50%）：テーマ内で一番お金が動いた1社の割合（高すぎると1社単独の動き）",
+      "右の棒グラフ：直近10営業日の売買代金の推移（右端が最新）",
+    ].forEach((txt) => ul.appendChild(el("li", "", txt)));
+    help.appendChild(ul);
+    sec.appendChild(help);
     return sec;
   }
 
